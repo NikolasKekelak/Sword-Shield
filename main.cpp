@@ -6,6 +6,7 @@
 #include <sys/syscall.h>
 #include <sys/utsname.h>
 #include <unistd.h>
+#include <iomanip>
 
 using namespace std;
 
@@ -16,7 +17,7 @@ enum TokenType {
 };
 
 enum Error {
-    NO_ERROR,VARIABLE_MUST_BE_ASSIGNED, INCOMPLETE_VAR_ASSIGNMENT, UNKNOWN_COMMAND
+    NO_ERROR,VARIABLE_MUST_BE_ASSIGNED, INCOMPLETE_VAR_ASSIGNMENT, UNKNOWN_COMMAND, INSUFFICIENT_ARGUMENT_COUNT,
 };
 string getTime() {
     long rawTime;
@@ -74,6 +75,7 @@ string getUser() {
  * NAME   user name
  * DEVICE device name
  * PCHAR  end character for prompt message
+ * DEBUG  value either true or false, true for debugmode is on
  */
 
 class Token {
@@ -97,7 +99,20 @@ public:
         return literal;
     }
     void print() {
-        cout<<"LEXEME: " << lexeme << " TOKEN: " << type << " LITERAL: " << literal << " LINE: " << line << "\n";
+        cout << left
+         << setw(12) << "LEXEME:"
+         << setw(15) << lexeme
+         << setw(10) << "TOKEN:"
+         << setw(10) << type
+         << setw(10) << "LITERAL:"
+         << setw(15) << literal
+         << setw(6)  << "LINE:"
+         << line
+         << "\n";
+    }
+
+    int getLine() {
+        return line;
     }
 };
 
@@ -106,9 +121,47 @@ void help() {
     cout<<"This is Shield, a simple Shell-like program that will protect your beautiful garden\n";
 }
 
+class Command {
+    Token main;
+    vector<Token> arguments;
+    int line;
+
+public:
+    Command(Token main) : main(main) {
+        line = main.getLine();
+    }
+
+    void addArgument(Token argument) {
+        arguments.push_back(argument);
+    }
+
+    string getName() {return main.getLiteral();}
+    int getLine() {return line;}
+    int getArgc() {return arguments.size();}
+    TokenType getMainType() {return main.getType();}
+    string getLiteral( int index) {
+        if (index==0)
+            return main.getLiteral();
+        return arguments[index-1].getLiteral();
+    }
+    TokenType getArgType(int index) {
+        return arguments[index].getType();
+    }
+    void print() {
+        cout << left
+         << setw(5) << line
+         << setw(12) << "NAME: |"
+         << setw(15) << getName()
+         << setw(10) << "ARGUMENTS:";
+        for (auto it: arguments)
+            cout << " " << it.getLiteral();
+        cout << "\n";
+    }
+};
+
 class Shield {
     unordered_map<string, string> enviromentVariables = {{"PROMPT", ">>>"}, {"PCHAR","#"}};
-    unordered_set<string> internalCommands = {"env","prompt", "help","stat"};
+    unordered_set<string> internalCommands = {"env","prompt", "help","stat", "debug"};
 
 public:
     Shield() {
@@ -141,25 +194,39 @@ public:
             cout<<it.first<<" = \'"<<it.second<<"\'\n";
         }
     }
+
     bool isInternalCommand(string command) {
         return internalCommands.find(command) != internalCommands.end();
     }
 
-    int executeInternalCommand(vector<Token> command) {
-        int argc = command.size();
-        if (command[0].getLiteral() == "env") {
-            printEnv();
-            return Error::NO_ERROR;
-        }
-        if (command[0].getLiteral() == "prompt") {
-            if (argc>1) {
-                setVar("PROMPT", command[1].getLiteral());
-                return Error::NO_ERROR;
+    Error executeInternalCommand(Command& command) {
+        int argc = command.getArgc();
+        string name = command.getName();
+        if (name == "env") printEnv();
+
+        if (name == "prompt") {
+            if (argc>0) setVar("PROMPT", command.getLiteral(1));
+            else {
+                cout<<"Set your prompt message: ";
+                getline(cin, enviromentVariables["PROMPT"]);
             }
-            cout<<"Set your prompt message: ";
-            getline(cin, enviromentVariables["PROMPT"]);
-            return Error::NO_ERROR;
         }
+
+        else if (name == "help") help();
+        if (name == "debug") {
+            if (argc>0) {
+                if (command.getLiteral(1) == "on")
+                    setVar("DEBUG", "true");
+                else if (command.getLiteral(1) == "off")
+                    setVar("DEBUG", "false");
+            }
+            else return Error::INSUFFICIENT_ARGUMENT_COUNT;
+        }
+
+        if (getVar("DEBUG",false) == "true") {
+            cout<<" Flushed arguments: TO BE ADDED :D \n";
+        }
+        return Error::NO_ERROR;
     }
 
     vector<Token> parse(string input) {
@@ -182,7 +249,7 @@ public:
                 case '(':  tokens.emplace_back("(", LEFT_PAREN, "(", line); break;
                 case ')':  tokens.emplace_back(")", RIGHT_PAREN, ")", line); break;
                 case ' ': break;
-                case '\n': tokens.emplace_back("END_OF_LINE", END_OF_LINE, "\n" , line); line++; break;
+                case '\n': tokens.emplace_back("END_OF_LINE", END_OF_LINE, "\\n" , line); line++; break;
                 case '\t': break;
                 case '/': tokens.emplace_back("/", DIVIDER, "/", line); break;
                 case '$':
@@ -199,7 +266,7 @@ public:
                     );
                     break;
                 case '#': while (current<=inputSize && input[current]!='\n') current++; break;
-                case '=': tokens.emplace_back("=", EQUAL, "", line); break;
+                case '=': tokens.emplace_back("=", EQUAL, "=", line); break;
                 case '\'':
                     while (current < inputSize && input[current] != '\'') current++; current++;
                     tokens.emplace_back(
@@ -225,60 +292,76 @@ public:
         return tokens;
     }
 
-    int execute(vector<Token>& command) {
-        int argc = command.size();
-        if (command[0].getType() == VARIABLE) {
-            if (argc>1 && command[1].getType() == EQUAL) {
-                if (argc>2 && command[2].getType() == IDENTIFIER) {
-                    setVar(command[0].getLiteral(), command[2].getLiteral());
-                    return Error::NO_ERROR;
-                }
-                if (argc>2 && command[2].getType() == VARIABLE) {
-                    setVar(command[0].getLiteral(), getVar(command[2].getLiteral()));
-                    return Error::NO_ERROR;
-                }
-                return Error::INCOMPLETE_VAR_ASSIGNMENT;
-            }
-            return Error::VARIABLE_MUST_BE_ASSIGNED;
+    void handleError(Error error, Command& command) {
+
+        if (command.getLine() != 1) {
+            cout<< "Error at line: "<<command.getLine()<< " |";
         }
 
-        if (command[0].getType() == IDENTIFIER) {
-            if (isInternalCommand(command[0].getLiteral())) {
-                return executeInternalCommand(command);
-            }
+        switch (error) {
+            case NO_ERROR: cout<<"No error\n"; break;
+            case VARIABLE_MUST_BE_ASSIGNED: cout<<"Variable: "<<command.getName()<<" must be assigned\n"; break;
+            case INCOMPLETE_VAR_ASSIGNMENT: cout<<"Incomplete variable assignment for: " << command.getName() <<"\n"; break;
+            case UNKNOWN_COMMAND: cout<<"Unknown command\n"<<command.getName(); break;
+            case INSUFFICIENT_ARGUMENT_COUNT: cout<<"Insufficient argument count  for"<<command.getName()<<"\n"; break;
         }
+    }
+
+    Error execute(Command& command) {
+        string name = command.getName();
+        TokenType type = command.getMainType();
+        int argc = command.getArgc();
+
+        if (isInternalCommand(name)) {
+            return executeInternalCommand(command);
+        }
+
+        if (type == VARIABLE) {
+            if (argc == 0) cout<<getVar(name, false)<<"\n";
+            else if (argc > 1 && command.getArgType(0) == EQUAL) {
+                if (command.getArgType(1 )== VARIABLE)
+                    setVar(command.getLiteral(0), getVar(command.getLiteral(2), false));
+                if (command.getArgType(1 )== IDENTIFIER)
+                    setVar(command.getLiteral(0), command.getLiteral(2));
+            }
+            else return Error::INCOMPLETE_VAR_ASSIGNMENT;
+            return Error::NO_ERROR;
+        }
+
         return Error::UNKNOWN_COMMAND;
+
 
     }
 
-    void handleError(Error error, vector<Token>& command) {
-        switch (error) {
-            case NO_ERROR: cout<<"No error\n"; break;
-            case VARIABLE_MUST_BE_ASSIGNED: cout<<"Variable: "<<command[0].getLiteral()<<" must be assigned\n"; break;
-            case INCOMPLETE_VAR_ASSIGNMENT: cout<<"Incomplete variable assignment for: " << command[0].getLiteral() <<"\n"; break;
-            case UNKNOWN_COMMAND: cout<<"Unknown command\n"<<command[0].getLiteral(); break;
+    Error execute(vector<Command>& commands) {
+        for (auto it: commands) {
+            Error error = execute(it);
+            if (error != Error::NO_ERROR)
+                handleError(error, it);
         }
+        return Error::NO_ERROR;
     }
 
     // Interprets tokenized text
-    void interpret(vector<Token> tokens) {
+    vector<Command> interpret(vector<Token> tokens) {
         int size = tokens.size();
-
+        vector<Command> commands;
         // Separating commands from each other
+        if (getVar("DEBUG",false) == "true") printf("COMMANDS: \n");
         for (int i = 0; i < size; i++) {
-            vector<Token> command;
-            command.push_back(tokens[i]);
+            Command command(tokens[i]);
             while (i<size) {
                 i++;
                 if (tokens[i].getType() == SEMICOLON || tokens[i].getType() == END_OF_LINE || tokens[i].getType() == EOF) {
                     break;
                 }
-                command.push_back(tokens[i]);
+                command.addArgument(tokens[i]);
             }
-            int result = execute(command);
-            handleError((Error)result, command);
+            if (getVar("DEBUG",false) == "true") command.print();
+            commands.push_back(command);
         }
 
+        return commands;
     }
 
     string substitute(vector<Token> tokens) {
@@ -296,19 +379,25 @@ public:
     void run() {
         string str;
         while (true) {
+            if (getVar("DEBUG", false ) == "true")
+                cout<<"|DEBUG| ";
             cout<<getVar("PROMPT")<<" ";
             getline(cin, str);
             auto tokens = parse(str+"\n");
 
-            if (getVar("DEBUG",false) == "true")
+            if (getVar("DEBUG",false) == "true") {
+                printf("TOKENIZED INPUT: \n");
                 for (auto it: tokens)
                     it.print();
+            }
 
-            interpret(tokens);
+            auto commands = interpret(tokens);
+            int result = execute(commands);
         }
         cout<<"Exiting...";
     }
 };
+
 
 int main(int argc, char const *argv[]){
     if (argc>1) {
