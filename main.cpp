@@ -68,6 +68,19 @@ string getUser() {
     return string(pw->pw_name);
 }
 
+string readFileToString(const string& filename) {
+    ifstream file(filename);
+
+    if (!file.is_open()) {
+        throw runtime_error("Failed to open file: " + filename);
+    }
+
+    ostringstream buffer;
+    buffer << file.rdbuf();
+
+    return buffer.str();
+}
+
 // Used by enviroment:
 /*
  * PROMPT prompt message
@@ -76,6 +89,9 @@ string getUser() {
  * DEVICE device name
  * PCHAR  end character for prompt message
  * DEBUG  value either true or false, true for debugmode is on
+ * DIR    current working directory
+ * CONF_FILE where config can be found
+ * ENV_FILE  where env file lies
  */
 
 class Token {
@@ -349,6 +365,8 @@ public:
         // Separating commands from each other
         if (getVar("DEBUG",false) == "true") printf("COMMANDS: \n");
         for (int i = 0; i < size; i++) {
+            if (tokens[i].getType()==END_OF_LINE)
+                continue;
             Command command(tokens[i]);
             while (i<size) {
                 i++;
@@ -396,6 +414,12 @@ public:
         }
         cout<<"Exiting...";
     }
+    void loadConfig() {
+        string config = readFileToString("../shield.conf");
+        auto tokens = parse(config);
+        auto commands = interpret(tokens);
+        execute(commands);
+    }
 };
 
 
@@ -407,6 +431,7 @@ int main(int argc, char const *argv[]){
         }
     }
     Shield shield;
+    shield.loadConfig();
     shield.run();
 
     return 0;
