@@ -14,4 +14,6 @@ add_executable(Shield
         src/error_handling.cpp
         src/interpreting.cpp
         src/shield_basics.cpp
+        src/Command/commandC.h
+        src/Tokens/tokens.h
 )
