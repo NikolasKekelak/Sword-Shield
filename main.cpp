@@ -12,8 +12,8 @@ using namespace std;
 
 #undef EOF
 enum TokenType {
-    PIPE, OUTPUT_TO, INPUT_FROM,SEMICOLON,BACKSLASH, IDENTIFIER, DIVIDER,SPECIALCHAR,LEFT_PAREN,RIGHT_PAREN,
-    COMMAND, ARGUMENT, EQUAL ,VARIABLE,EOF, END_OF_LINE
+    PIPE, OUTPUT_TO, INPUT_FROM,SEMICOLON,BACKSLASH, IDENTIFIER, DIVIDER,SPECIALCHAR,LEFT_PAREN,RIGHT_PAREN, LITERAL_STRING, DIRECTORY,
+    COMMAND, ARGUMENT, EQUAL ,VARIABLE,EOF, END_OF_LINE, WHITE_SPACE,
 };
 
 enum Error {
@@ -150,7 +150,6 @@ public:
     void addArgument(Token argument) {
         arguments.push_back(argument);
     }
-
     string getName() {return main.getLiteral();}
     int getLine() {return line;}
     int getArgc() {return arguments.size();}
@@ -177,7 +176,7 @@ public:
 
 class Shield {
     unordered_map<string, string> enviromentVariables = {{"PROMPT", ">>>"}, {"PCHAR","#"}};
-    unordered_set<string> internalCommands = {"env","prompt", "help","stat", "debug"};
+    unordered_set<string> internalCommands = {"env","prompt", "help","stat", "debug", "echo", "substitute"};
 
 public:
     Shield() {
@@ -200,6 +199,12 @@ public:
 
     void update() {
         enviromentVariables["TIME"] = getTime();
+        char *cwd = getcwd(NULL, 0);
+        if (cwd) {
+            enviromentVariables["DIR"] = string(cwd);
+            free(cwd);
+        }
+
         //enviromentVariables["NAME"] = getUser();
         //enviromentVariables["DEVICE"] = getDeviceName();
     }
@@ -227,9 +232,8 @@ public:
                 getline(cin, enviromentVariables["PROMPT"]);
             }
         }
-
         else if (name == "help") help();
-        if (name == "debug") {
+        else if (name == "debug") {
             if (argc>0) {
                 if (command.getLiteral(1) == "on")
                     setVar("DEBUG", "true");
@@ -239,10 +243,30 @@ public:
             else return Error::INSUFFICIENT_ARGUMENT_COUNT;
         }
 
-        if (getVar("DEBUG",false) == "true") {
-            cout<<" Flushed arguments: TO BE ADDED :D \n";
+        if (name == "echo") {
+            if (getVar("DEBUG", false) == "true")
+                cout << "Echoing: ";
+            for (int i = 0; i <argc; i++) {
+                if (command.getArgType(i) == IDENTIFIER)
+                    cout << substitute(parse(command.getLiteral(i+1)))<<" ";
+                if (command.getArgType(i) == LITERAL_STRING)
+                    cout << command.getLiteral(i+1)<<" ";
+                if (command.getArgType(i) == VARIABLE)
+                    cout << getVar(command.getLiteral(i+1
+                        ), false)<<" ";
+            }
+            cout << "\n";
+
+        }
+        if (name == "substitute") {
+            cout<<substitute(parse(command.getLiteral(1)))<<"\n";
+        }
+
+        if (getVar("DEBUG", false) == "true") {
+            cout << " Flushed arguments: TO BE ADDED :D \n";
         }
         return Error::NO_ERROR;
+
     }
 
     vector<Token> parse(string input) {
@@ -261,10 +285,10 @@ public:
                 case '>':  tokens.emplace_back(">", OUTPUT_TO, ">", line); break;
                 case '<':  tokens.emplace_back("<", INPUT_FROM, "<", line); break;
                 case ';':  tokens.emplace_back(";", SEMICOLON, ";", line); break;
-                case '\\': tokens.emplace_back("\\", BACKSLASH, "\\", line); break;
+                case '\\': tokens.emplace_back("\\", BACKSLASH, "\n", line); break;
                 case '(':  tokens.emplace_back("(", LEFT_PAREN, "(", line); break;
                 case ')':  tokens.emplace_back(")", RIGHT_PAREN, ")", line); break;
-                case ' ': break;
+                case ' ': while (input[current]==' ')current++; tokens.emplace_back(" ", WHITE_SPACE, " ", line); break;
                 case '\n': tokens.emplace_back("END_OF_LINE", END_OF_LINE, "\\n" , line); line++; break;
                 case '\t': break;
                 case '/': tokens.emplace_back("/", DIVIDER, "/", line); break;
@@ -283,19 +307,49 @@ public:
                     break;
                 case '#': while (current<=inputSize && input[current]!='\n') current++; break;
                 case '=': tokens.emplace_back("=", EQUAL, "=", line); break;
-                case '\'':
-                    while (current < inputSize && input[current] != '\'') current++; current++;
+
+                case '\"':
+                    while (current < inputSize && input[current] != '\"') current++; current++;
                     tokens.emplace_back(
                         input.substr(start, current-start),
                         IDENTIFIER,
                         input.substr(start+1, current-start-2) , line);
                     break;
+
+                case '\'':
+                    while (current < inputSize && input[current] != '\'') current++; current++;
+                    tokens.emplace_back(
+                        input.substr(start, current-start),
+                        LITERAL_STRING,
+                        input.substr(start, current-start) , line);
+                    break;
+
+                case '~':
+                case '.':
+                    while (current < inputSize &&  input[current] != ' ' && input[current] != '\n')
+                        current++;
+
+                    tokens.emplace_back(
+                        input.substr(start, current-start),
+                        DIRECTORY,
+                        input.substr(start, current-start) , line);
+                    break;
+
                 default:
-                    if (!isalnum(currentChar) || input[current] == '_'){
-                        tokens.emplace_back(currentChar+"", SPECIALCHAR, currentChar+"", line);
-                }
+                    if (!isalnum((unsigned char)currentChar)) {
+                        tokens.emplace_back(
+                            string(1, currentChar),
+                            SPECIALCHAR,
+                            string(1, currentChar),
+
+                            line
+                        );
+                        break;
+                    }
                     while (current < inputSize &&
-                           (isalnum(input[current]) || input[current] == '_')) {
+                           (isalnum(input[current]) ||
+                            input[current] == '_')  ||
+                            input[current] == '-'   ) {
                         current++;
                     }
                     tokens.emplace_back(
@@ -313,13 +367,12 @@ public:
         if (command.getLine() != 1) {
             cout<< "Error at line: "<<command.getLine()<< " |";
         }
-
         switch (error) {
             case NO_ERROR: cout<<"No error\n"; break;
             case VARIABLE_MUST_BE_ASSIGNED: cout<<"Variable: "<<command.getName()<<" must be assigned\n"; break;
             case INCOMPLETE_VAR_ASSIGNMENT: cout<<"Incomplete variable assignment for: " << command.getName() <<"\n"; break;
-            case UNKNOWN_COMMAND: cout<<"Unknown command\n"<<command.getName(); break;
-            case INSUFFICIENT_ARGUMENT_COUNT: cout<<"Insufficient argument count  for"<<command.getName()<<"\n"; break;
+            case UNKNOWN_COMMAND: cout<<"Unknown command: "<<command.getName()<<"\n"; break;
+            case INSUFFICIENT_ARGUMENT_COUNT: cout<<"Insufficient argument count  for: "<<command.getName()<<"\n"; break;
         }
     }
 
@@ -338,6 +391,8 @@ public:
                 if (command.getArgType(1 )== VARIABLE)
                     setVar(command.getLiteral(0), getVar(command.getLiteral(2), false));
                 if (command.getArgType(1 )== IDENTIFIER)
+                    setVar(command.getLiteral(0), command.getLiteral(2));
+                if (command.getArgType(1 )== LITERAL_STRING)
                     setVar(command.getLiteral(0), command.getLiteral(2));
             }
             else return Error::INCOMPLETE_VAR_ASSIGNMENT;
@@ -373,6 +428,7 @@ public:
                 if (tokens[i].getType() == SEMICOLON || tokens[i].getType() == END_OF_LINE || tokens[i].getType() == EOF) {
                     break;
                 }
+                if (tokens[i].getType() == WHITE_SPACE) continue;
                 command.addArgument(tokens[i]);
             }
             if (getVar("DEBUG",false) == "true") command.print();
@@ -414,6 +470,13 @@ public:
         }
         cout<<"Exiting...";
     }
+
+    void run(string& str) {
+        auto tokens = parse(str);
+        auto commands = interpret(tokens);
+        execute(commands);
+    }
+
     void loadConfig() {
         string config = readFileToString("../shield.conf");
         auto tokens = parse(config);
@@ -424,15 +487,23 @@ public:
 
 
 int main(int argc, char const *argv[]){
+    Shield shield;
+    shield.loadConfig();
     if (argc>1) {
         if (string(argv[1]) == "-h" || string(argv[1]) == "--help") {
             help();
             return 0;
         }
+        if (string(argv[1]) == "-v" || string(argv[1]) == "--debug") {
+            shield.setVar("DEBUG", "true");
+        }
+        else {
+            string str = readFileToString(argv[1]);
+            shield.run(str);
+        }
     }
-    Shield shield;
-    shield.loadConfig();
-    shield.run();
+    if (argc == 1)
+        shield.run();
 
     return 0;
 }
